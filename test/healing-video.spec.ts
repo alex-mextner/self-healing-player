@@ -104,7 +104,37 @@ test("waits for the network and keeps the codec", async ({ page }) => {
   await expect(log(page)).not.toContainText("failed");
 });
 
-test("blocked autoplay asks for a tap", async ({ page }) => {
+for (const [status, text] of [
+  [200, "the playlist is damaged"],
+  [403, "no access to the file"],
+  [404, "the file is missing"],
+] as const) {
+  test(`status ${status} moves on without blaming the codec`, async ({ page }) => {
+    await page.evaluate((code) => {
+      const p = document.querySelector<HealingVideo>("#heal healing-video");
+      const Loader = p?.source.config?.loader;
+      if (!p || !Loader) throw new Error("The demo sets a loader");
+      class FailingLoader extends Loader {
+        override load(
+          context: LoaderContext,
+          _config: LoaderConfiguration,
+          callbacks: LoaderCallbacks<LoaderContext>,
+        ) {
+          const { url } = context;
+          if (code === 200)
+            callbacks.onSuccess({ url, data: "<html>", code }, this.stats, context, null);
+          else callbacks.onError({ code, text: "" }, context, null, this.stats);
+        }
+      }
+      p.source = { ...p.source, config: { loader: FailingLoader } };
+    }, status);
+    await choose(page, "#f-none");
+    await expect(log(page)).toContainText(`HLS, AV1 failed: ${text}`);
+    await expect(log(page)).toContainText("Playing Plain MP4");
+  });
+}
+
+test("blocked autoplay shows a button", async ({ page }) => {
   await page.evaluate(() => {
     const proto = HTMLMediaElement.prototype;
     const play = Object.getOwnPropertyDescriptor(proto, "play") ?? {};
@@ -113,15 +143,15 @@ test("blocked autoplay asks for a tap", async ({ page }) => {
       Object.defineProperty(proto, "play", play);
     };
     document
-      .querySelector("#heal-msg")
+      .querySelector("#heal-tap")
       ?.addEventListener("click", allow, { capture: true, once: true });
   });
   await choose(page, "#f-none");
   // Longer than the player's patience: a blocked video must not look like a broken codec.
   await page.waitForTimeout(2000);
-  await expect(log(page)).toContainText("Waiting for a tap");
+  await expect(log(page)).toContainText("Autoplay is blocked");
   await expect(log(page)).not.toContainText("failed");
-  await page.click("#heal-msg");
+  await page.locator("#heal-tap").press("Enter");
   await expect(log(page)).toContainText("Playing HLS, AV1");
 });
 

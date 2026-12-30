@@ -62,7 +62,8 @@ function mount(id: string, heal: boolean) {
   p.source = source;
   p.heal = heal;
   const log = $(`${id}-log`),
-    msg = $(`${id}-msg`);
+    msg = $(`${id}-msg`),
+    tap = $(`${id}-tap`);
   p.addEventListener("player", (e) => {
     if (!(e instanceof PlayerEvent)) return;
     const { state, step, detail, ms } = e;
@@ -70,19 +71,23 @@ function mount(id: string, heal: boolean) {
     const text = {
       try: `Trying ${n}`,
       playing: `Playing ${n}`,
-      waiting: "Connection lost, trying again",
-      blocked: "Waiting for a tap",
+      waiting: `Connection lost, ${detail}`,
+      blocked: "Autoplay is blocked",
       fail: `${n} failed: ${detail}`,
-      gaveup: "Stopped",
+      gaveup: `Stopped: ${detail}`,
     } satisfies Record<PlayerState, string>;
     const li = document.createElement("li");
     li.className = state;
     li.textContent = `${(ms / 1000).toFixed(1)} s  ${text[state]}`;
     log.append(li);
-    msg.hidden = state !== "gaveup" && state !== "blocked";
-    msg.textContent = state === "blocked" ? "Tap to play" : "Unable to play video. Please refresh.";
+    // "waiting" and "fail" come in the middle of an attempt and must not remove the button.
+    if (state === "waiting" || state === "fail") return;
+    tap.hidden = state !== "blocked";
+    msg.hidden = state !== "gaveup";
+    msg.textContent =
+      detail === "no connection" ? "No connection. Try again later." : "Unable to play video.";
   });
-  msg.addEventListener("click", () => p.resume());
+  tap.addEventListener("click", () => p.resume());
   $(id).prepend(p);
   return () => {
     log.replaceChildren();
