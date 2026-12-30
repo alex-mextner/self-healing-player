@@ -1,0 +1,1 @@
+{"name":"self-healing-player","private":true,"type":"module","scripts":{"dev":"npm run media && vite","build":"npm run typecheck && vite build","media":"node scripts/pack-media.mjs","typecheck":"npm run media && tsc"},"dependencies":{"hls.js":"^1.7.5"},"devDependencies":{"typescript":"^7.1.2","vite":"^8.4.6","vite-plugin-singlefile":"^2.3.4"},"license":"MIT"}
