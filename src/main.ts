@@ -11,7 +11,13 @@ function $(id: string) {
 }
 const damaged = new Set<Step>();
 
-/** Overwrites the coded picture and keeps the container valid: the browser gets data it cannot decode. */
+/**
+ * Simulates a decoder that cannot handle the codec.
+ *
+ * An .m4s segment is a piece of MP4 made of boxes. "moof" says where each frame is and when to show
+ * it, "mdat" holds the compressed frames. Only mdat is overwritten, so the segment still looks valid
+ * and loads normally, and the failure appears only when the browser decodes it.
+ */
 function damage(name: string, data: Uint8Array) {
   const step = name.startsWith("av1_") ? "av01" : "avc1";
   if (!name.endsWith(".m4s") || !damaged.has(step)) return data;
@@ -26,6 +32,7 @@ class MemoryLoader extends Hls.DefaultConfig.loader {
       f = files.get(name),
       s = this.stats,
       t = performance.now();
+    // hls.js estimates the network speed from these times and the size, and picks the quality by it.
     s.loading = { start: t, first: t + 20, end: t + 40 };
     setTimeout(() => {
       if (s.aborted) return;
