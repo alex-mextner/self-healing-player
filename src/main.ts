@@ -1,6 +1,6 @@
 import Hls, { type LoaderCallbacks, type LoaderConfiguration, type LoaderContext } from "hls.js";
 import assets from "./assets.json";
-import { broken, HealingVideo, PlayerEvent, type Step } from "./healing-video";
+import { broken, HealingVideo, PlayerEvent, type PlayerState, type Step } from "./healing-video";
 
 const files = new Map<string, { text?: string; b64?: string }>(Object.entries(assets));
 const raw = (n: string) => Uint8Array.from(atob(files.get(n)?.b64 ?? ""), (c) => c.charCodeAt(0));
@@ -10,6 +10,8 @@ function $(id: string) {
   return el;
 }
 const damaged = new Set<Step>();
+/** Number of the first damaged segment. */
+let damagedFrom = 0;
 
 /**
  * Simulates a decoder that cannot handle the codec.
@@ -20,7 +22,8 @@ const damaged = new Set<Step>();
  */
 function damage(name: string, data: Uint8Array) {
   const step = name.startsWith("av1_") ? "av01" : "avc1";
-  if (!name.endsWith(".m4s") || !damaged.has(step)) return data;
+  const segment = /_(\d+)\.m4s$/.exec(name);
+  if (!segment || Number(segment[1]) < damagedFrom || !damaged.has(step)) return data;
   const mdat = new TextDecoder("latin1").decode(data).indexOf("mdat");
   if (mdat > 0) data.fill(0xff, mdat + 4);
   return data;
@@ -46,7 +49,7 @@ class MemoryLoader extends Hls.DefaultConfig.loader {
 const source = {
   hls: "https://media.invalid/master.m3u8",
   mp4: URL.createObjectURL(new Blob([raw("fallback.mp4")], { type: "video/mp4" })),
-  loader: MemoryLoader,
+  config: { loader: MemoryLoader },
 };
 const names = { av01: "HLS, AV1", avc1: "HLS, H.264", mp4: "Plain MP4" } satisfies Record<
   Step,
@@ -63,16 +66,23 @@ function mount(id: string, heal: boolean) {
   p.addEventListener("player", (e) => {
     if (!(e instanceof PlayerEvent)) return;
     const { state, step, detail, ms } = e;
+    const n = step ? names[step] : "";
+    const text = {
+      try: `Trying ${n}`,
+      playing: `Playing ${n}`,
+      waiting: "Connection lost, trying again",
+      blocked: "Waiting for a tap",
+      fail: `${n} failed: ${detail}`,
+      gaveup: "Stopped",
+    } satisfies Record<PlayerState, string>;
     const li = document.createElement("li");
     li.className = state;
-    const n = step ? names[step] : "";
-    li.textContent = `${(ms / 1000).toFixed(1)} s  ${{ try: `Trying ${n}`, playing: `Playing ${n}`, fail: `${n} failed: ${detail}`, gaveup: "Stopped" }[state]}`;
+    li.textContent = `${(ms / 1000).toFixed(1)} s  ${text[state]}`;
     log.append(li);
-    if (state === "gaveup") {
-      msg.textContent = "Unable to play video. Please refresh.";
-      msg.hidden = false;
-    }
+    msg.hidden = state !== "gaveup" && state !== "blocked";
+    msg.textContent = state === "blocked" ? "Tap to play" : "Unable to play video. Please refresh.";
   });
+  msg.addEventListener("click", () => p.resume());
   $(id).prepend(p);
   return () => {
     log.replaceChildren();
@@ -92,6 +102,7 @@ document.querySelectorAll<HTMLInputElement>("[name=fault]").forEach((r) =>
     broken.clear();
     if (r.value !== "none") damaged.add("av01");
     if (r.value === "both") damaged.add("avc1");
+    damagedFrom = r.value === "later" ? 2 : 0;
     run();
   }),
 );

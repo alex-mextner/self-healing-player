@@ -7,12 +7,14 @@
     "dev": "npm run media && vite",
     "build": "npm run typecheck && vite build",
     "media": "node scripts/pack-media.mjs",
-    "typecheck": "npm run media && tsc"
+    "typecheck": "npm run media && tsc",
+    "test": "npm run build && playwright test"
   },
   "dependencies": {
     "hls.js": "^1.7.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "oxfmt": "0.75.0",
     "oxlint": "1.90.0",
     "oxlint-tsgolint": "7.0.2005",

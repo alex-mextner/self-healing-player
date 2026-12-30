@@ -1,4 +1,4 @@
-import Hls from "hls.js";
+import Hls, { type HlsConfig } from "hls.js";
 
 /**
  * What the player tries, in order. A step is skipped once its codec has failed on this device.
@@ -10,27 +10,52 @@ import Hls from "hls.js";
 const steps = ["av01", "avc1", "mp4"] as const;
 export type Step = (typeof steps)[number];
 
-/** Codecs that failed on this device, shared by every player on the page. */
+/**
+ * Codecs that failed on this device, shared by every player on the page. Kept until reload: a browser
+ * update can fix a codec, so remembering it for longer would need an expiry date.
+ */
 export const broken = new Set<Step>();
 
 export interface Source {
   /** Master playlist (.m3u8): a text file that lists the same video in several codecs and qualities. */
   hls: string;
   mp4: string;
-  /** Replaces how hls.js downloads playlists and segments. */
-  loader?: typeof Hls.DefaultConfig.loader;
+  /** Extra hls.js settings, such as a custom loader. */
+  config?: Partial<HlsConfig>;
 }
+
+/**
+ * - `try`: opening a version of the video
+ * - `playing`: the first frames are on screen
+ * - `waiting`: the connection is lost, the player will try again
+ * - `blocked`: the browser wants a tap before it plays, call `resume()` from a click
+ * - `fail`: this version does not work
+ * - `gaveup`: nothing left to try
+ */
+export type PlayerState = "try" | "playing" | "waiting" | "blocked" | "fail" | "gaveup";
 
 /** Tells the page what the player is doing and how long it took. */
 export class PlayerEvent extends Event {
   constructor(
-    readonly state: "try" | "playing" | "fail" | "gaveup",
+    readonly state: PlayerState,
     readonly step: Step | undefined,
     readonly detail: string,
     readonly ms: number,
   ) {
     super("player");
   }
+}
+
+const maxRetries = 5;
+
+/** True when there is video to show right after the current moment. */
+function hasDataAhead(v: HTMLVideoElement) {
+  for (let i = 0; i < v.buffered.length; i++) {
+    // Streams often start a fraction of a second after zero, hence the tolerance.
+    if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime + 0.3)
+      return true;
+  }
+  return false;
 }
 
 /**
@@ -44,8 +69,14 @@ export class HealingVideo extends HTMLElement {
   patience = 1200;
   #video = document.createElement("video");
   #hls?: Hls;
-  #timer = 0;
   #step?: Step;
+  /** Cancels the listeners and timers of the current attempt, so a late one cannot touch the next. */
+  #attempt = new AbortController();
+  /** Steps that failed for this video. */
+  #tried = new Set<Step>();
+  /** Codecs this video added to `broken`. */
+  #blamed = new Set<Step>();
+  #retries = 0;
   #t0 = 0;
 
   connectedCallback() {
@@ -55,11 +86,6 @@ export class HealingVideo extends HTMLElement {
       playsInline: true,
       loop: true,
       poster: this.getAttribute("poster") ?? "",
-    });
-    this.#video.addEventListener("error", () => {
-      // Code 3 is MEDIA_ERR_DECODE: the data arrived, but the decoder rejected it.
-      if (this.#video.src || this.#hls)
-        this.#fail(this.#video.error?.code === 3 ? "cannot decode the picture" : "media error");
     });
     this.append(this.#video);
   }
@@ -73,47 +99,91 @@ export class HealingVideo extends HTMLElement {
     this.#next(0);
   }
   stop() {
-    clearInterval(this.#timer);
+    this.#close();
+    this.#tried.clear();
+    this.#blamed.clear();
+    this.#retries = 0;
+  }
+  /** Starts a video the browser has blocked. Browsers allow it only inside a click or tap. */
+  resume() {
+    this.#play(this.#attempt.signal);
+  }
+
+  #close() {
+    this.#attempt.abort();
+    this.#attempt = new AbortController();
     this.#step = undefined;
     this.#hls?.destroy();
     this.#hls = undefined;
     this.#video.removeAttribute("src");
     this.#video.load();
   }
-  #say(state: PlayerEvent["state"], detail = "") {
+  #say(state: PlayerState, detail = "") {
     this.dispatchEvent(
       new PlayerEvent(state, this.#step, detail, Math.round(performance.now() - this.#t0)),
     );
   }
+  #after(ms: number, signal: AbortSignal, run: () => void) {
+    const timer = setTimeout(run, ms);
+    signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+  }
+
   #next(at: number) {
-    const step = steps.find((s) => !this.heal || !broken.has(s));
-    if (!step) return this.#say("gaveup");
+    // Old iPhones have no Media Source Extensions, so hls.js cannot work there.
+    const possible = Hls.isSupported() ? steps : steps.filter((s) => s === "mp4");
+    const step = possible.find((s) => !this.#tried.has(s) && !(this.heal && broken.has(s)));
+    if (step) return this.#run(step, at);
+    // Every version failed, so the video itself is damaged. Do not hold it against the codecs.
+    for (const s of this.#blamed) broken.delete(s);
+    this.#say("gaveup");
+  }
+  #run(step: Step, at: number) {
+    this.#close();
     this.#step = step;
+    const { signal } = this.#attempt;
     this.#say("try");
-    if (step === "mp4" || !Hls.isSupported()) this.#video.src = this.source.mp4;
-    else this.#open(step, at);
+    // The page may stop or remove the player while it handles any of these events.
+    if (signal.aborted) return;
+    this.#video.addEventListener("error", () => this.#onVideoError(at), { signal });
     if (at)
       this.#video.addEventListener(
         "loadedmetadata",
         () => {
           this.#video.currentTime = at;
         },
-        { once: true },
+        { once: true, signal },
       );
-    this.#video.play().catch(() => {});
-    this.#watch();
+    if (step === "mp4") this.#video.src = this.source.mp4;
+    else this.#open(step, at);
+    this.#play(signal);
+    this.#watch(signal, at);
   }
+  #play(signal: AbortSignal) {
+    this.#video.play().catch((e: unknown) => {
+      // Battery saver and browser settings can forbid autoplay. That says nothing about the codec.
+      // Other rejections come together with an "error" event, which has more detail.
+      if (!signal.aborted && e instanceof DOMException && e.name === "NotAllowedError")
+        this.#say("blocked");
+    });
+  }
+  #onVideoError(at: number) {
+    const code = this.#video.error?.code;
+    if (code === MediaError.MEDIA_ERR_NETWORK) this.#onNetworkError(at);
+    else if (code === MediaError.MEDIA_ERR_DECODE) this.#fail("cannot decode the picture", at, true);
+    else this.#fail("cannot open the video", at, false);
+  }
+
   #open(step: Step, at: number) {
     // Safari and Chrome 142+ can open a playlist by themselves, but then the page cannot choose the
     // codec. hls.js downloads the segments, a few seconds of video each, and feeds them to <video>
     // through Media Source Extensions, so the choice stays with us.
     const hls = (this.#hls = new Hls({
-      ...(this.source.loader && { loader: this.source.loader }),
       enableWorker: false,
-      // -1 lets hls.js choose: the beginning of a recording, the live edge of a broadcast.
-      startPosition: at || -1,
       // Seconds to download ahead. The default is 30, too much for a short clip people may skip.
       maxBufferLength: 6,
+      ...this.source.config,
+      // -1 lets hls.js choose: the beginning of a recording, the live edge of a broadcast.
+      startPosition: at || -1,
     }));
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       // A "level" is one version of the video: a codec, a resolution and a bitrate. hls.js moves
@@ -122,45 +192,101 @@ export class HealingVideo extends HTMLElement {
       const wrong = hls.levels
         .map((l, i) => (l.videoCodec?.startsWith(step) ? -1 : i))
         .filter((i) => i >= 0);
-      if (wrong.length === hls.levels.length) return this.#fail("no such codec");
+      // Either the playlist has no such codec, or hls.js already dropped it because the browser says
+      // it cannot play it.
+      if (wrong.length === hls.levels.length) return this.#fail("no such codec", at, false);
       for (const i of wrong.toReversed()) hls.removeLevel(i);
     });
+    hls.on(Hls.Events.FRAG_LOADED, () => {
+      this.#retries = 0;
+    });
     hls.on(Hls.Events.ERROR, (_e, d) => {
-      // hls.js retries non-fatal errors itself. A bad network is not a bad codec, so it must not
-      // switch the codec either.
-      if (d.fatal && d.type !== Hls.ErrorTypes.NETWORK_ERROR) this.#fail(d.details);
+      // hls.js retries non-fatal errors itself.
+      if (!d.fatal) return;
+      if (d.type !== Hls.ErrorTypes.NETWORK_ERROR)
+        return this.#fail(d.details, at, d.type === Hls.ErrorTypes.MEDIA_ERROR);
+      const status = d.response?.code ?? 0;
+      // 404 and the like: the file is not there, and waiting will not bring it back.
+      if (status >= 400 && status < 500) return this.#fail("the file is missing", at, false);
+      this.#onNetworkError(at);
     });
     hls.loadSource(this.source.hls);
     hls.attachMedia(this.#video);
   }
+
   /** "play" can succeed on a black screen, so only decoded frames count. */
-  #watch() {
-    clearInterval(this.#timer);
+  #watch(signal: AbortSignal, at: number) {
+    const v = this.#video;
+    let frames = Infinity;
     let since = 0;
-    this.#timer = window.setInterval(() => {
-      const v = this.#video,
-        q = v.getVideoPlaybackQuality();
-      if (q.totalVideoFrames - q.droppedVideoFrames > 2 && v.currentTime > 0) {
-        clearInterval(this.#timer);
-        return this.#say("playing");
+    let started = false;
+    const check = () => {
+      const q = v.getVideoPlaybackQuality();
+      const shown = q.totalVideoFrames - q.droppedVideoFrames;
+      const moving = shown > frames;
+      frames = shown;
+      if (moving && !started && shown > 2 && v.currentTime > at) {
+        started = true;
+        this.#say("playing");
       }
-      // Nothing downloaded yet: this is a slow network, and the codec is not to blame.
-      if (!v.buffered.length) return void (since = 0);
-      since ||= performance.now();
-      if (performance.now() - since > this.patience) this.#fail("data arrived, but no picture");
-    }, 50);
+      // No new frames is normal on pause, during a seek, in a hidden tab, and when there is nothing
+      // downloaded to show. In the last case the network is slow, and the codec is not to blame.
+      const idle = v.paused || v.seeking || document.hidden || !hasDataAhead(v);
+      if (moving || idle) since = 0;
+      else since ||= performance.now();
+      if (since && performance.now() - since > this.patience)
+        this.#fail("data arrived, but no picture", at, true);
+    };
+    const timer = setInterval(check, 100);
+    signal.addEventListener("abort", () => clearInterval(timer), { once: true });
   }
-  #fail(why: string) {
-    if (!this.#step) return;
+
+  #onNetworkError(at: number) {
+    const step = this.#step;
+    if (!step) return;
+    const { signal } = this.#attempt;
+    if (!this.heal || this.#retries >= maxRetries) {
+      this.#say("fail", "no connection");
+      if (signal.aborted) return;
+      this.#close();
+      return this.#say("gaveup");
+    }
+    this.#say("waiting");
+    if (signal.aborted) return;
+    // Retry when the browser says it is online again, or after 1, 2, 4, 8, 8 seconds.
+    const wait = new AbortController();
+    const retry = () => {
+      if (wait.signal.aborted) return;
+      wait.abort();
+      const hls = this.#hls;
+      // With the playlist already loaded, only downloading restarts, and what is buffered keeps playing.
+      if (hls?.levels.length) hls.startLoad();
+      else this.#run(step, this.#video.currentTime || at);
+    };
+    signal.addEventListener("abort", () => wait.abort(), { once: true });
+    addEventListener("online", retry, { signal: wait.signal });
+    this.#after(Math.min(1000 * 2 ** this.#retries, 8000), wait.signal, retry);
+    this.#retries++;
+  }
+
+  #fail(why: string, startedAt: number, blameCodec: boolean) {
+    const step = this.#step;
+    if (!step) return;
     // Every version of the video shares one timeline, so the next one can continue from here.
-    const at = this.#video.currentTime,
-      step = this.#step;
+    // An attempt that dies early is still at zero, and then its own starting point is right.
+    const at = this.#video.currentTime || startedAt;
+    const { signal } = this.#attempt;
     this.#say("fail", why);
-    this.stop();
+    if (signal.aborted) return;
+    this.#tried.add(step);
+    if (this.heal && blameCodec && step !== "mp4") {
+      broken.add(step);
+      this.#blamed.add(step);
+    }
+    this.#close();
     if (!this.heal) return this.#say("gaveup");
-    broken.add(step);
     // Leave the failing event handler before the next try.
-    setTimeout(() => this.#next(at), 0);
+    this.#after(0, this.#attempt.signal, () => this.#next(at));
   }
 }
 if (!customElements.get("healing-video")) customElements.define("healing-video", HealingVideo);

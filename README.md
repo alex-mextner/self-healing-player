@@ -7,10 +7,17 @@ The case is real: HLS video in AV1 failed in Firefox for Android and was fixed i
 ## How it works
 
 1. Try HLS with AV1, then HLS with H.264, then a plain MP4.
-2. Count decoded frames. A play call can succeed on a black screen, so it proves nothing.
-3. If data arrived but there is no picture for 1.2 seconds, or the decoder reports an error, move to the next step.
+2. Count decoded frames, both at the start and during playback. A play call can succeed on a black screen, so it proves nothing.
+3. If data arrived but there is no new picture for 1.2 seconds, or the decoder reports an error, move to the next step and continue from the same second.
 4. Remember the failed codec, so the next video on the page starts with one that works.
-5. Never switch codec because of a network error.
+
+## What does not count as a broken codec
+
+- **No connection.** The player waits and tries again, up to five times.
+- **Autoplay is blocked.** The page gets a `blocked` event and can ask for a tap.
+- **A hidden tab, a pause, a seek or an empty buffer.** No new frames is normal there.
+- **A missing file.** The player moves on but does not remember the codec.
+- **A damaged video.** If every version fails, the video is at fault, and the codecs are cleared.
 
 The player is in `src/healing-video.ts`. The demo page is in `src/main.ts`.
 
@@ -18,7 +25,10 @@ The player is in `src/healing-video.ts`. The demo page is in `src/main.ts`.
 
     npm install
     npm run dev
+    npm test
 
 ## Limits
+
+One damaged AV1 file looks the same as a device that cannot play AV1, so after it the page prefers H.264 until reload.
 
 The demo simulates the failure by damaging the video data. It has been tested in desktop Chrome only. The clip is made up.
