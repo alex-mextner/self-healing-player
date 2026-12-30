@@ -104,8 +104,9 @@ export class HealingVideo extends HTMLElement {
     this.#watch();
   }
   #open(step: Step, at: number) {
-    // Most browsers cannot open a playlist by themselves. hls.js downloads the segments, a few seconds
-    // of video each, and feeds them to <video> through Media Source Extensions.
+    // Safari and Chrome 142+ can open a playlist by themselves, but then the page cannot choose the
+    // codec. hls.js downloads the segments, a few seconds of video each, and feeds them to <video>
+    // through Media Source Extensions, so the choice stays with us.
     const hls = (this.#hls = new Hls({
       ...(this.source.loader && { loader: this.source.loader }),
       enableWorker: false,
