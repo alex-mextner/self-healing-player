@@ -88,3 +88,4 @@ jobs:
           fi
           echo "lint-check revisions: event=$EVENT_NAME event_base=$EVENT_BASE_SHA base=$BASE_SHA head=$HEAD_SHA" >&2
           rig lint check --base "$BASE_SHA" --head "$HEAD_SHA" --json | tee "$RUNNER_TEMP/rig-lint-check.json"
+

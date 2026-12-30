@@ -106,10 +106,11 @@ test("waits for the network and keeps the codec", async ({ page }) => {
 
 test("blocked autoplay asks for a tap", async ({ page }) => {
   await page.evaluate(() => {
-    const { play } = HTMLMediaElement.prototype;
-    HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException("", "NotAllowedError"));
+    const proto = HTMLMediaElement.prototype;
+    const play = Object.getOwnPropertyDescriptor(proto, "play") ?? {};
+    proto.play = () => Promise.reject(new DOMException("", "NotAllowedError"));
     const allow = () => {
-      HTMLMediaElement.prototype.play = play;
+      Object.defineProperty(proto, "play", play);
     };
     document
       .querySelector("#heal-msg")

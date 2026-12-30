@@ -159,17 +159,17 @@ export class HealingVideo extends HTMLElement {
     this.#watch(signal, at);
   }
   #play(signal: AbortSignal) {
-    this.#video.play().catch((e: unknown) => {
+    this.#video.play().catch((e: DOMException) => {
       // Battery saver and browser settings can forbid autoplay. That says nothing about the codec.
       // Other rejections come together with an "error" event, which has more detail.
-      if (!signal.aborted && e instanceof DOMException && e.name === "NotAllowedError")
-        this.#say("blocked");
+      if (!signal.aborted && e.name === "NotAllowedError") this.#say("blocked");
     });
   }
   #onVideoError(at: number) {
     const code = this.#video.error?.code;
     if (code === MediaError.MEDIA_ERR_NETWORK) this.#onNetworkError(at);
-    else if (code === MediaError.MEDIA_ERR_DECODE) this.#fail("cannot decode the picture", at, true);
+    else if (code === MediaError.MEDIA_ERR_DECODE)
+      this.#fail("cannot decode the picture", at, true);
     else this.#fail("cannot open the video", at, false);
   }
 
