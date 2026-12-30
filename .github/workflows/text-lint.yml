@@ -58,6 +58,10 @@ jobs:
           echo "$RUNNER_TEMP/vale-bin" >> "$GITHUB_PATH"
           uv tool dir --bin >> "$GITHUB_PATH"
 
+      # codeql[actions/untrusted-checkout/medium]
+      # Justified: this fetches the PR head as git objects only. Nothing from it is checked out or
+      # executed: the working tree is the trusted base, the gate script runs from there, and it reads
+      # the PR content as text. The token is read-only.
       - name: Fetch the proposed commit as Git data
         id: fetch
         timeout-minutes: 2
