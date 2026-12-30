@@ -221,12 +221,18 @@
     <main>
       <section>
         <h2>Ordinary player</h2>
-        <div class="screen" id="plain"><p class="msg" id="plain-msg" role="status" hidden></p><button class="msg" id="plain-tap" type="button" hidden>Play video</button></div>
+        <div class="screen" id="plain">
+          <p class="msg" id="plain-msg" role="status" hidden></p>
+          <button class="msg" id="plain-tap" type="button" hidden>Play video</button>
+        </div>
         <ol id="plain-log"></ol>
       </section>
       <section>
         <h2>Self-healing player</h2>
-        <div class="screen" id="heal"><p class="msg" id="heal-msg" role="status" hidden></p><button class="msg" id="heal-tap" type="button" hidden>Play video</button></div>
+        <div class="screen" id="heal">
+          <p class="msg" id="heal-msg" role="status" hidden></p>
+          <button class="msg" id="heal-tap" type="button" hidden>Play video</button>
+        </div>
         <ol id="heal-log"></ol>
       </section>
     </main>
@@ -239,7 +245,8 @@
       </p>
       <p>
         The player counts decoded frames, because a play call can succeed on a black screen. A
-        failed codec is remembered, so the next video starts with the one that works. A lost connection is retried and does not count against the codec.
+        failed codec is remembered, so the next video starts with the one that works. A lost
+        connection is retried and does not count against the codec.
       </p>
       <p>Demo by Aleksandr Mekhonoshin. A web component in TypeScript with hls.js.</p>
     </footer>

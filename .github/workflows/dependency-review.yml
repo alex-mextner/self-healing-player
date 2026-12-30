@@ -48,7 +48,7 @@ on:
   workflow_dispatch:
     inputs:
       head_sha:
-        description: 'Commit SHA to audit (required for manual runs)'
+        description: "Commit SHA to audit (required for manual runs)"
         required: true
         type: string
 

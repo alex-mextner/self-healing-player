@@ -196,7 +196,8 @@ export class HealingVideo extends HTMLElement {
       // Either the playlist has no such codec, or hls.js already dropped it because the browser says
       // it cannot play it.
       if (!hls.levels.some(works)) return this.#fail("no such codec", at, false);
-      for (let i = hls.levels.length - 1; i >= 0; i--) if (!works(hls.levels[i])) hls.removeLevel(i);
+      for (let i = hls.levels.length - 1; i >= 0; i--)
+        if (!works(hls.levels[i])) hls.removeLevel(i);
     });
     hls.on(Hls.Events.FRAG_LOADED, () => {
       const recovered = this.#retries > 0 && this.#started;
