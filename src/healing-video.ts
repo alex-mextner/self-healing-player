@@ -48,6 +48,9 @@ export class PlayerEvent extends Event {
 
 const maxRetries = 5;
 
+/** Whether this version of the video is in the codec of the step. */
+const usesCodec = (level: Level, step: Step) => level.videoCodec?.startsWith(step) ?? false;
+
 /** True when enough has arrived to show the first picture. */
 function hasDataAhead(v: HTMLVideoElement) {
   for (let i = 0; i < v.buffered.length; i++) {
@@ -192,12 +195,12 @@ export class HealingVideo extends HTMLElement {
       // A "level" is one version of the video: a codec, a resolution and a bitrate. hls.js moves
       // between levels as the network changes, so leaving only one codec keeps it off the broken one.
       // videoCodec looks like "avc1.4d4015": the codec, then what the decoder must support.
-      const works = (l: Level) => l.videoCodec?.startsWith(step) ?? false;
       // Either the playlist has no such codec, or hls.js already dropped it because the browser says
       // it cannot play it.
-      if (!hls.levels.some(works)) return this.#fail("no such codec", at, false);
+      if (!hls.levels.some((l) => usesCodec(l, step)))
+        return this.#fail("no such codec", at, false);
       for (let i = hls.levels.length - 1; i >= 0; i--)
-        if (!works(hls.levels[i])) hls.removeLevel(i);
+        if (!usesCodec(hls.levels[i], step)) hls.removeLevel(i);
     });
     hls.on(Hls.Events.FRAG_LOADED, () => {
       const recovered = this.#retries > 0 && this.#started;
